@@ -19,4 +19,3 @@ class Main extends Sprite
         ));
     }
 }
-}
