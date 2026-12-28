@@ -15,7 +15,9 @@ class SpectrumAnalyzer
 
     static inline var FFT_SIZE:Int = 2048;
 
-    public function new() {}
+    public function new()
+    {
+    }
 
     public function clear():Void
     {
