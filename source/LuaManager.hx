@@ -7,12 +7,23 @@ import llua.LuaL;
 import llua.State;
 
 import flixel.FlxG;
-
 import sys.FileSystem;
+
+private class LuaScript
+{
+    public var state:State;
+    public var path:String;
+
+    public function new(state:State, path:String)
+    {
+        this.state = state;
+        this.path = path;
+    }
+}
 
 class LuaManager
 {
-    var scripts:Array<State> = [];
+    var scripts:Array<LuaScript> = [];
 
     public function new()
     {
@@ -21,20 +32,22 @@ class LuaManager
 
     function loadScripts():Void
     {
-        if (!FileSystem.exists("scripts"))
+        var folder = "scripts";
+
+        if (!FileSystem.exists(folder))
         {
-            FileSystem.createDirectory("scripts");
+            FileSystem.createDirectory(folder);
             return;
         }
 
-        for (file in FileSystem.readDirectory("scripts"))
+        for (file in FileSystem.readDirectory(folder))
         {
             if (!StringTools.endsWith(
                 file.toLowerCase(), ".lua"
             ))
                 continue;
 
-            var path = "scripts/" + file;
+            var path = folder + "/" + file;
 
             if (FileSystem.isDirectory(path))
                 continue;
@@ -43,22 +56,29 @@ class LuaManager
 
             LuaL.openlibs(lua);
 
-            // 初期値
             setNumber(lua, "camX", 0);
             setNumber(lua, "camY", 0);
             setNumber(lua, "camAngle", 0);
             setNumber(lua, "camZoom", 1);
 
+            setNumber(lua, "curBeat", 0);
+            setNumber(lua, "songElapsed", 0);
+
             var result = LuaL.dofile(lua, path);
 
             if (result != 0)
             {
-                trace("Lua error: " + Lua.tostring(lua, -1));
+                trace(
+                    "Lua load error [" + path + "]: " +
+                    Lua.tostring(lua, -1)
+                );
+
+                Lua.pop(lua, 1);
                 Lua.close(lua);
                 continue;
             }
 
-            scripts.push(lua);
+            scripts.push(new LuaScript(lua, path));
 
             trace("Loaded Lua: " + path);
         }
@@ -94,15 +114,15 @@ class LuaManager
 
     public function update(elapsed:Float):Void
     {
-        for (lua in scripts)
+        for (script in scripts)
         {
-            // 現在のカメラ情報をLuaへ渡す
+            var lua:State = script.state;
+
             setNumber(lua, "songElapsed", elapsed);
 
-            // onUpdateを実行
             Lua.getglobal(lua, "onUpdate");
 
-            if (Lua.isfunction(lua, -1))
+            if (Lua.isfunction(lua, -1) != 0)
             {
                 Lua.pushnumber(lua, elapsed);
 
@@ -110,8 +130,11 @@ class LuaManager
 
                 if (result != 0)
                 {
-                    trace("Lua update error: " +
-                        Lua.tostring(lua, -1));
+                    trace(
+                        "Lua update error [" +
+                        script.path + "]: " +
+                        Lua.tostring(lua, -1)
+                    );
 
                     Lua.pop(lua, 1);
                 }
@@ -121,29 +144,63 @@ class LuaManager
                 Lua.pop(lua, 1);
             }
 
-            // Luaの値をカメラに反映
-            FlxG.camera.scroll.x =
-                getNumber(lua, "camX", 0);
-
-            FlxG.camera.scroll.y =
-                getNumber(lua, "camY", 0);
-
-            FlxG.camera.angle =
-                getNumber(lua, "camAngle", 0);
-
-            FlxG.camera.zoom =
-                getNumber(
-                    lua,
-                    "camZoom",
-                    FlxG.camera.zoom
-                );
+            applyCamera(lua);
         }
+    }
+
+    public function beatHit(beat:Int):Void
+    {
+        for (script in scripts)
+        {
+            var lua:State = script.state;
+
+            setNumber(lua, "curBeat", beat);
+
+            Lua.getglobal(lua, "onBeatHit");
+
+            if (Lua.isfunction(lua, -1) != 0)
+            {
+                var result = Lua.pcall(lua, 0, 0, 0);
+
+                if (result != 0)
+                {
+                    trace(
+                        "Lua onBeatHit error [" +
+                        script.path + "]: " +
+                        Lua.tostring(lua, -1)
+                    );
+
+                    Lua.pop(lua, 1);
+                }
+            }
+            else
+            {
+                Lua.pop(lua, 1);
+            }
+
+            applyCamera(lua);
+        }
+    }
+
+    function applyCamera(lua:State):Void
+    {
+        FlxG.camera.scroll.x =
+            getNumber(lua, "camX", FlxG.camera.scroll.x);
+
+        FlxG.camera.scroll.y =
+            getNumber(lua, "camY", FlxG.camera.scroll.y);
+
+        FlxG.camera.angle =
+            getNumber(lua, "camAngle", FlxG.camera.angle);
+
+        FlxG.camera.zoom =
+            getNumber(lua, "camZoom", FlxG.camera.zoom);
     }
 
     public function destroy():Void
     {
-        for (lua in scripts)
-            Lua.close(lua);
+        for (script in scripts)
+            Lua.close(script.state);
 
         scripts = [];
     }
@@ -153,11 +210,21 @@ class LuaManager
 
 class LuaManager
 {
-    public function new() {}
+    public function new()
+    {
+    }
 
-    public function update(elapsed:Float):Void {}
+    public function update(elapsed:Float):Void
+    {
+    }
 
-    public function destroy():Void {}
+    public function beatHit(beat:Int):Void
+    {
+    }
+
+    public function destroy():Void
+    {
+    }
 }
 
 #end
