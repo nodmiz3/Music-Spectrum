@@ -13,7 +13,9 @@ import lime.ui.FileDialogType;
 
 import openfl.media.Sound;
 
+#if sys
 import sys.FileSystem;
+#end
 
 class PlayState extends FlxState
 {
@@ -21,24 +23,23 @@ class PlayState extends FlxState
 
     static inline var BAR_COUNT:Int = 32;
     static inline var BAR_WIDTH:Int = 23;
-    static inline var BAR_GAP:Int = 6;
-
-    static inline var BASE_Y:Int = 435;
-    static inline var MAX_HEIGHT:Int = 280;
 
     var music:FlxSound;
     var analyzer:SpectrumAnalyzer;
+    var luaManager:LuaManager;
 
     var bars:Array<FlxSprite> = [];
     var heights:Array<Float> = [];
 
     var title:FlxText;
     var status:FlxText;
+    var warningText:FlxText;
+
     var volumeText:FlxText;
-    var timeText:FlxText;
+    var speedText:FlxText;
     var bpmText:FlxText;
     var offsetText:FlxText;
-    var speedText:FlxText;
+    var timeText:FlxText;
 
     var fullscreenButton:FlxButton;
     var loopButton:FlxButton;
@@ -49,18 +50,12 @@ class PlayState extends FlxState
     var playbackSpeed:Float = 1.0;
 
     var paused:Bool = false;
-    var hasSpectrum:Bool = false;
     var loopEnabled:Bool = false;
+    var hasSpectrum:Bool = false;
 
     var currentPath:String = "";
     var analysisPath:String = null;
 
-    var isSpectrumFullscreen:Bool = false;
-
-    var spectrumBaseY:Float = BASE_Y;
-    var spectrumMaxHeight:Float = MAX_HEIGHT;
-
-    // BPMとOffset
     var bpm:Float = 120;
     var beatOffset:Float = 0;
 
@@ -69,10 +64,13 @@ class PlayState extends FlxState
 
     var lastBeat:Int = -1;
 
-    // FNF風ズーム
-    var zoomEnabled:Bool = true;
     var zoomAmount:Float = 0.05;
     var zoomDecay:Float = 8.0;
+
+    var isSpectrumFullscreen:Bool = false;
+
+    var spectrumBaseY:Float = 435;
+    var spectrumMaxHeight:Float = 280;
 
     override public function create():Void
     {
@@ -81,11 +79,9 @@ class PlayState extends FlxState
         FlxG.mouse.visible = true;
         FlxG.autoPause = false;
 
-        // HaxeFlixel全体の音量を100%に復元
-        FlxG.sound.volume = 1.0;
+        FlxG.sound.volume = 1;
         FlxG.sound.muted = false;
 
-        // 標準音量ショートカットを無効化
         FlxG.sound.volumeDownKeys = [];
         FlxG.sound.volumeUpKeys = [];
         FlxG.sound.muteKeys = [];
@@ -98,6 +94,9 @@ class PlayState extends FlxState
         createButtons();
 
         resizeSpectrum();
+
+        luaManager = new LuaManager();
+
         loadDefault();
     }
 
@@ -112,16 +111,6 @@ class PlayState extends FlxState
         );
 
         add(bg);
-
-        var line = new FlxSprite(30, BASE_Y + 3);
-
-        line.makeGraphic(
-            940,
-            2,
-            FlxColor.fromRGB(60, 60, 85)
-        );
-
-        add(line);
     }
 
     function createTexts():Void
@@ -130,6 +119,7 @@ class PlayState extends FlxState
             20, 20, 960,
             "MUSIC SPECTRUM", 30
         );
+
         title.font = FONT_PATH;
         title.alignment = "center";
         add(title);
@@ -138,14 +128,26 @@ class PlayState extends FlxState
             20, 75, 960,
             "Select a music file", 16
         );
+
         status.font = FONT_PATH;
         status.alignment = "center";
         add(status);
+
+        warningText = new FlxText(
+            20, 100, 960,
+            "", 14
+        );
+
+        warningText.font = FONT_PATH;
+        warningText.color = FlxColor.YELLOW;
+        warningText.alignment = "center";
+        add(warningText);
 
         volumeText = new FlxText(
             20, 550, 200,
             "Volume: 80%", 16
         );
+
         volumeText.font = FONT_PATH;
         add(volumeText);
 
@@ -153,6 +155,7 @@ class PlayState extends FlxState
             20, 515, 200,
             "Speed: 1.0x", 16
         );
+
         speedText.font = FONT_PATH;
         add(speedText);
 
@@ -160,6 +163,7 @@ class PlayState extends FlxState
             400, 550, 200,
             "BPM: ---", 16
         );
+
         bpmText.font = FONT_PATH;
         bpmText.alignment = "center";
         add(bpmText);
@@ -168,6 +172,7 @@ class PlayState extends FlxState
             400, 515, 250,
             "Offset: 0ms", 16
         );
+
         offsetText.font = FONT_PATH;
         offsetText.alignment = "center";
         add(offsetText);
@@ -176,6 +181,7 @@ class PlayState extends FlxState
             700, 550, 280,
             "00:00 / 00:00", 16
         );
+
         timeText.font = FONT_PATH;
         timeText.alignment = "right";
         add(timeText);
@@ -185,14 +191,18 @@ class PlayState extends FlxState
     {
         for (i in 0...BAR_COUNT)
         {
-            var x = 36 + i * (BAR_WIDTH + BAR_GAP);
+            var x = 36 + i * 29;
 
-            var bar = new FlxSprite(x, BASE_Y - 4);
+            var bar = new FlxSprite(x, 431);
 
             bar.makeGraphic(
                 BAR_WIDTH,
                 1,
-                getBarColor(i)
+                FlxColor.fromHSB(
+                    120 + i / BAR_COUNT * 170,
+                    0.85,
+                    1
+                )
             );
 
             bar.scale.y = 4;
@@ -203,13 +213,6 @@ class PlayState extends FlxState
             bars.push(bar);
             heights.push(4);
         }
-    }
-
-    function getBarColor(i:Int):FlxColor
-    {
-        var hue = 120 + (i / BAR_COUNT) * 170;
-
-        return FlxColor.fromHSB(hue, 0.85, 1);
     }
 
     function createButtons():Void
@@ -228,12 +231,12 @@ class PlayState extends FlxState
         createButton(680, 440, "Loop: OFF", toggleLoop);
         createButton(840, 440, "Fullscreen", toggleFullscreen);
 
-        createButton(40, 120, "BPM -", bpmDown);
-        createButton(200, 120, "BPM +", bpmUp);
-        createButton(360, 120, "Offset -", offsetDown);
-        createButton(520, 120, "Offset +", offsetUp);
-        createButton(680, 120, "Auto Detect", autoDetectBeat);
-        createButton(840, 120, "Reset Beat", resetBeat);
+        createButton(40, 150, "BPM -", bpmDown);
+        createButton(200, 150, "BPM +", bpmUp);
+        createButton(360, 150, "Offset -", offsetDown);
+        createButton(520, 150, "Offset +", offsetUp);
+        createButton(680, 150, "Auto Detect", autoDetectBeat);
+        createButton(840, 150, "Reset Beat", resetBeat);
     }
 
     function createButton(
@@ -263,20 +266,146 @@ class PlayState extends FlxState
             loopButton = button;
     }
 
-    function updateBeatTexts():Void
+    function showWarning(message:String):Void
     {
-        bpmText.text = "BPM: " + Std.string(bpm);
-        offsetText.text = "Offset: " + Std.string(beatOffset) + "ms";
+        warningText.text = "Warning: " + message;
+        trace(warningText.text);
+    }
+
+    function clearWarning():Void
+    {
+        warningText.text = "";
+    }
+
+    function loadDefault():Void
+    {
+        #if sys
+
+        var files = [
+            "assets/music/song.mp3",
+            "assets/music/song.ogg",
+            "assets/music/song.wav"
+        ];
+
+        for (path in files)
+        {
+            if (FileSystem.exists(path))
+            {
+                loadMusic(path);
+                return;
+            }
+        }
+
+        status.text = "Default music file not found";
+
+        #end
+    }
+
+    function openFile():Void
+    {
+        var dialog = new FileDialog();
+
+        dialog.onSelect.add(function(path:String)
+        {
+            loadMusic(path);
+        });
+
+        if (!dialog.browse(
+            FileDialogType.OPEN,
+            "*.mp3;*.ogg;*.wav",
+            null,
+            "Select Music"
+        ))
+        {
+            showWarning("File dialog is unavailable.");
+        }
+    }
+
+    function loadMusic(path:String):Void
+    {
+        #if sys
+
+        if (!FileSystem.exists(path))
+        {
+            showWarning("File not found.");
+            return;
+        }
+
+        stopMusic();
+        clearWarning();
+
+        status.text = "Loading music...";
+
+        try
+        {
+            analysisPath = AudioConverter.convert(path);
+
+            if (analysisPath == null)
+            {
+                showWarning(AudioConverter.lastError);
+            }
+            else
+            {
+                hasSpectrum = analyzer.load(analysisPath);
+
+                if (!hasSpectrum)
+                    showWarning(analyzer.lastError);
+            }
+
+            if (hasSpectrum)
+            {
+                autoDetectBeat();
+            }
+            else
+            {
+                bpm = 120;
+                beatOffset = 0;
+
+                bpmText.text = "BPM: Unknown";
+                offsetText.text = "Offset: Unknown";
+            }
+
+            var sound = Sound.fromFile(path);
+
+            if (sound == null)
+            {
+                showWarning("Audio playback failed.");
+                return;
+            }
+
+            music = new FlxSound();
+
+            // load() は2引数
+            music.load(
+                sound,
+                loopEnabled
+            );
+
+            FlxG.sound.list.add(music);
+
+            music.volume = volume;
+            music.pitch = playbackSpeed;
+            music.play();
+
+            currentPath = path;
+            paused = false;
+            lastBeat = -1;
+
+            status.text =
+                haxe.io.Path.withoutDirectory(path);
+        }
+        catch (e:Dynamic)
+        {
+            showWarning("Load error: " + Std.string(e));
+        }
+
+        #end
     }
 
     function autoDetectBeat():Void
     {
         if (!hasSpectrum)
-        {
-            bpmText.text = "BPM: Unknown";
-            offsetText.text = "Offset: Unknown";
             return;
-        }
 
         bpm = analyzer.detectBPM();
         beatOffset = analyzer.detectBeatOffset(bpm);
@@ -286,6 +415,12 @@ class PlayState extends FlxState
 
         lastBeat = -1;
         updateBeatTexts();
+    }
+
+    function updateBeatTexts():Void
+    {
+        bpmText.text = "BPM: " + bpm;
+        offsetText.text = "Offset: " + beatOffset + "ms";
     }
 
     function bpmDown():Void
@@ -331,28 +466,33 @@ class PlayState extends FlxState
         if (music != null)
             music.looped = loopEnabled;
 
-        if (loopButton != null)
-        {
-            loopButton.label.text =
-                loopEnabled ? "Loop: ON" : "Loop: OFF";
-        }
+        loopButton.label.text =
+            loopEnabled ? "Loop: ON" : "Loop: OFF";
     }
 
     function speedDown():Void
     {
-        playbackSpeed = Math.max(0.5, playbackSpeed - 0.1);
+        playbackSpeed = Math.max(
+            0.5,
+            playbackSpeed - 0.1
+        );
+
         updateSpeed();
     }
 
     function speedUp():Void
     {
-        playbackSpeed = Math.min(2.0, playbackSpeed + 0.1);
+        playbackSpeed = Math.min(
+            2,
+            playbackSpeed + 0.1
+        );
+
         updateSpeed();
     }
 
     function resetSpeed():Void
     {
-        playbackSpeed = 1.0;
+        playbackSpeed = 1;
         updateSpeed();
     }
 
@@ -364,183 +504,33 @@ class PlayState extends FlxState
         if (music != null)
             music.pitch = playbackSpeed;
 
-        speedText.text = "Speed: " + playbackSpeed + "x";
+        speedText.text =
+            "Speed: " + playbackSpeed + "x";
     }
 
-    function toggleFullscreen():Void
+    function volumeDown():Void
     {
-        FlxG.fullscreen = !FlxG.fullscreen;
-        isSpectrumFullscreen = FlxG.fullscreen;
-
-        title.visible = !isSpectrumFullscreen;
-        status.visible = !isSpectrumFullscreen;
-        volumeText.visible = !isSpectrumFullscreen;
-        timeText.visible = true;
-        bpmText.visible = true;
-        offsetText.visible = !isSpectrumFullscreen;
-        speedText.visible = true;
-
-        for (button in normalButtons)
-        {
-            button.visible = !isSpectrumFullscreen;
-            button.active = !isSpectrumFullscreen;
-        }
-
-        fullscreenButton.visible = true;
-        fullscreenButton.active = true;
-
-        if (isSpectrumFullscreen)
-        {
-            FlxG.resizeGame(
-                FlxG.stage.stageWidth,
-                FlxG.stage.stageHeight
-            );
-        }
-        else
-        {
-            FlxG.resizeGame(1000, 600);
-        }
-
-        resizeSpectrum();
+        volume = Math.max(0, volume - 0.1);
+        updateVolume();
     }
 
-    function resizeSpectrum():Void
+    function volumeUp():Void
     {
-        var screenWidth:Float = FlxG.width;
-        var screenHeight:Float = FlxG.height;
-
-        var margin:Float = screenWidth * 0.03;
-        var gap:Float = Math.max(3, screenWidth * 0.006);
-
-        var barWidth:Float =
-            (screenWidth - margin * 2 - gap * (BAR_COUNT - 1))
-            / BAR_COUNT;
-
-        spectrumBaseY = screenHeight * 0.75;
-        spectrumMaxHeight = screenHeight * 0.5;
-
-        for (i in 0...BAR_COUNT)
-        {
-            var bar = bars[i];
-
-            bar.x = margin + i * (barWidth + gap);
-            bar.scale.x = barWidth / BAR_WIDTH;
-            bar.scale.y = heights[i];
-            bar.updateHitbox();
-            bar.y = spectrumBaseY - heights[i];
-        }
-
-        if (fullscreenButton != null)
-        {
-            if (isSpectrumFullscreen)
-            {
-                fullscreenButton.x = FlxG.width - 160;
-                fullscreenButton.y = 20;
-            }
-            else
-            {
-                fullscreenButton.x = 840;
-                fullscreenButton.y = 440;
-            }
-        }
+        volume = Math.min(1, volume + 0.1);
+        updateVolume();
     }
 
-    function loadDefault():Void
+    function updateVolume():Void
     {
-        var files = [
-            "assets/music/song.mp3",
-            "assets/music/song.ogg",
-            "assets/music/song.wav"
-        ];
+        volume = Math.round(volume * 10) / 10;
 
-        for (path in files)
-        {
-            if (FileSystem.exists(path))
-            {
-                loadMusic(path);
-                return;
-            }
-        }
-
-        status.text = "Default music file not found";
-    }
-
-    function openFile():Void
-    {
-        var dialog = new FileDialog();
-
-        dialog.onSelect.add(function(path:String)
-        {
-            loadMusic(path);
-        });
-
-        if (!dialog.browse(
-            FileDialogType.OPEN,
-            "*.mp3;*.ogg;*.wav",
-            null,
-            "Select Music"
-        ))
-        {
-            status.text = "File dialog is not supported";
-        }
-    }
-
-    function loadMusic(path:String):Void
-    {
-        if (!FileSystem.exists(path))
-        {
-            status.text = "File not found";
-            return;
-        }
-
-        stopMusic();
-
-        try
-        {
-            status.text = "Loading music...";
-
-            analysisPath = AudioConverter.convert(path);
-            hasSpectrum = false;
-
-            if (analysisPath != null)
-                hasSpectrum = analyzer.load(analysisPath);
-
-            autoDetectBeat();
-
-            var sound = Sound.fromFile(path);
-
-            if (sound == null)
-            {
-                status.text = "Cannot load audio";
-                AudioConverter.cleanup(analysisPath);
-                analysisPath = null;
-                return;
-            }
-
-            music = new FlxSound();
-
-            music.loadEmbedded(sound, loopEnabled, false);
-            FlxG.sound.list.add(music);
-
+        if (music != null)
             music.volume = volume;
-            music.pitch = playbackSpeed;
-            music.play();
 
-            currentPath = path;
-            paused = false;
-            lastBeat = -1;
-            FlxG.camera.zoom = 1.0;
-
-            status.text = haxe.io.Path.withoutDirectory(path);
-
-            if (!hasSpectrum)
-                status.text += " (Spectrum unavailable)";
-        }
-        catch (e:Dynamic)
-        {
-            stopMusic();
-            status.text = "Load error: " + Std.string(e);
-        }
+        volumeText.text =
+            "Volume: " +
+            Std.int(Math.round(volume * 100)) +
+            "%";
     }
 
     function togglePause():Void
@@ -574,71 +564,115 @@ class PlayState extends FlxState
             music = null;
         }
 
-        AudioConverter.cleanup(analysisPath);
+        AudioConverter.cleanup(
+            analysisPath,
+            currentPath
+        );
 
         analysisPath = null;
         currentPath = "";
 
-        if (analyzer != null)
-            analyzer.clear();
+        analyzer.clear();
 
         hasSpectrum = false;
         paused = false;
         lastBeat = -1;
 
-        FlxG.camera.zoom = 1.0;
+        FlxG.camera.zoom = 1;
     }
 
-    function volumeDown():Void
+    function toggleFullscreen():Void
     {
-        volume = Math.max(0, volume - 0.1);
-        updateVolume();
+        FlxG.fullscreen = !FlxG.fullscreen;
+        isSpectrumFullscreen = FlxG.fullscreen;
+
+        title.visible = !isSpectrumFullscreen;
+        status.visible = !isSpectrumFullscreen;
+        warningText.visible = !isSpectrumFullscreen;
+
+        volumeText.visible = !isSpectrumFullscreen;
+        speedText.visible = !isSpectrumFullscreen;
+        bpmText.visible = !isSpectrumFullscreen;
+        offsetText.visible = !isSpectrumFullscreen;
+        timeText.visible = !isSpectrumFullscreen;
+
+        for (button in normalButtons)
+        {
+            button.visible = !isSpectrumFullscreen;
+            button.active = !isSpectrumFullscreen;
+        }
+
+        fullscreenButton.visible = true;
+
+        resizeSpectrum();
     }
 
-    function volumeUp():Void
+    function resizeSpectrum():Void
     {
-        volume = Math.min(1, volume + 0.1);
-        updateVolume();
-    }
+        var width = FlxG.width;
+        var height = FlxG.height;
 
-    function updateVolume():Void
-    {
-        if (music != null)
-            music.volume = volume;
+        var margin = width * 0.03;
+        var gap = Math.max(3, width * 0.006);
 
-        volumeText.text =
-            "Volume: " +
-            Std.int(Math.round(volume * 100)) +
-            "%";
+        var barWidth =
+            (width - margin * 2 - gap * (BAR_COUNT - 1))
+            / BAR_COUNT;
+
+        spectrumBaseY = height * 0.75;
+        spectrumMaxHeight = height * 0.5;
+
+        for (i in 0...BAR_COUNT)
+        {
+            var bar = bars[i];
+
+            bar.x = margin + i * (barWidth + gap);
+            bar.scale.x = barWidth / BAR_WIDTH;
+            bar.updateHitbox();
+        }
+
+        if (fullscreenButton != null)
+        {
+            fullscreenButton.x =
+                isSpectrumFullscreen ? FlxG.width - 160 : 840;
+
+            fullscreenButton.y =
+                isSpectrumFullscreen ? 20 : 440;
+        }
     }
 
     function updateBeatZoom(elapsed:Float):Void
     {
-        if (music != null && music.playing && zoomEnabled && bpm > 0)
+        if (music != null && music.playing && bpm > 0)
         {
             var beatLength = 60000.0 / bpm;
-            var songPosition = music.time - beatOffset;
+            var position = music.time - beatOffset;
 
-            if (songPosition >= 0)
+            if (position >= 0)
             {
-                var currentBeat = Std.int(
-                    Math.floor(songPosition / beatLength)
+                var beat = Std.int(
+                    Math.floor(position / beatLength)
                 );
 
-                if (currentBeat != lastBeat)
+                if (beat != lastBeat)
                 {
-                    lastBeat = currentBeat;
-                    FlxG.camera.zoom = 1.0 + zoomAmount;
+                    lastBeat = beat;
+
+                    // FNF風カメラズーム
+                    FlxG.camera.zoom = 1 + zoomAmount;
+
+                    // LuaのonBeatHit
+                    if (luaManager != null)
+                    {
+                        luaManager.beatHit(beat);
+                    }
                 }
-            }
-            else
-            {
-                lastBeat = -1;
             }
         }
 
+        // ズームを元に戻す
         FlxG.camera.zoom +=
-            (1.0 - FlxG.camera.zoom) *
+            (1 - FlxG.camera.zoom) *
             Math.min(1, elapsed * zoomDecay);
     }
 
@@ -663,6 +697,9 @@ class PlayState extends FlxState
             toggleFullscreen();
 
         updateBeatZoom(elapsed);
+
+        if (luaManager != null)
+            luaManager.update(elapsed);
 
         var values:Array<Float> = [];
 
@@ -690,6 +727,7 @@ class PlayState extends FlxState
 
             bars[i].scale.y = height;
             bars[i].updateHitbox();
+
             bars[i].y = spectrumBaseY - height;
         }
 
@@ -708,6 +746,12 @@ class PlayState extends FlxState
 
     override public function destroy():Void
     {
+        if (luaManager != null)
+        {
+            luaManager.destroy();
+            luaManager = null;
+        }
+
         stopMusic();
         super.destroy();
     }
