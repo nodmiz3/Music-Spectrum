@@ -10,8 +10,13 @@ class Main extends Sprite
         super();
 
         addChild(new FlxGame(
-            1000, 600, PlayState,
-            60, 60, true
+            1000,
+            600,
+            PlayState,
+            60,
+            60,
+            true
         ));
     }
+}
 }
