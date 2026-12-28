@@ -1,11 +1,15 @@
 package;
 
 import haxe.io.Bytes;
+
+#if sys
 import sys.io.File;
+#end
 
 class SpectrumAnalyzer
 {
     public var sampleRate(default, null):Int = 44100;
+    public var lastError:String = "";
 
     var samples:Array<Float> = [];
 
@@ -16,87 +20,138 @@ class SpectrumAnalyzer
     public function clear():Void
     {
         samples = [];
+        lastError = "";
     }
 
     public function load(path:String):Bool
     {
         clear();
 
+        #if sys
+
         try
         {
-            var b:Bytes = File.getBytes(path);
-
-            if (b.length < 44 ||
-                b.getString(0, 4) != "RIFF" ||
-                b.getString(8, 4) != "WAVE")
-                return false;
-
-            var channels = 0;
-            var bits = 0;
-            var format = 0;
-            var dataStart = -1;
-            var dataLength = 0;
-            var pos = 12;
-
-            while (pos + 8 <= b.length)
-            {
-                var id = b.getString(pos, 4);
-                var size = b.getInt32(pos + 4);
-
-                if (size < 0 || pos + 8 + size > b.length)
-                    return false;
-
-                if (id == "fmt " && size >= 16)
-                {
-                    format = b.getUInt16(pos + 8);
-                    channels = b.getUInt16(pos + 10);
-                    sampleRate = b.getInt32(pos + 12);
-                    bits = b.getUInt16(pos + 22);
-                }
-
-                if (id == "data")
-                {
-                    dataStart = pos + 8;
-                    dataLength = size;
-                }
-
-                pos += 8 + size + (size % 2);
-            }
-
-            if (format != 1 || bits != 16 ||
-                channels < 1 || channels > 2 ||
-                sampleRate <= 0 || dataStart < 0)
-                return false;
-
-            var frameBytes = channels * 2;
-            var frames = Std.int(dataLength / frameBytes);
-
-            for (i in 0...frames)
-            {
-                var total = 0.0;
-
-                for (ch in 0...channels)
-                {
-                    var p = dataStart + i * frameBytes + ch * 2;
-                    var value = b.getUInt16(p);
-
-                    if (value >= 32768)
-                        value -= 65536;
-
-                    total += value / 32768.0;
-                }
-
-                samples.push(total / channels);
-            }
-
-            return samples.length > FFT_SIZE;
+            return loadBytes(File.getBytes(path));
         }
         catch (e:Dynamic)
         {
-            trace("Analyzer load error: " + e);
-            clear();
+            lastError = "WAV read error: " + Std.string(e);
             return false;
         }
+
+        #else
+
+        lastError = "File reading is unavailable.";
+        return false;
+
+        #end
+    }
+
+    public function loadBytes(b:Bytes):Bool
+    {
+        clear();
+
+        if (b.length < 44)
+        {
+            lastError = "WAV file is too small.";
+            return false;
+        }
+
+        if (b.getString(0, 4) != "RIFF" ||
+            b.getString(8, 4) != "WAVE")
+        {
+            lastError = "Invalid WAV header.";
+            return false;
+        }
+
+        var channels = 0;
+        var bits = 0;
+        var format = 0;
+        var dataStart = -1;
+        var dataLength = 0;
+
+        var pos = 12;
+
+        while (pos + 8 <= b.length)
+        {
+            var id = b.getString(pos, 4);
+            var size = b.getInt32(pos + 4);
+
+            if (size < 0 || pos + 8 + size > b.length)
+            {
+                lastError = "Invalid WAV chunk.";
+                return false;
+            }
+
+            if (id == "fmt " && size >= 16)
+            {
+                format = b.getUInt16(pos + 8);
+                channels = b.getUInt16(pos + 10);
+                sampleRate = b.getInt32(pos + 12);
+                bits = b.getUInt16(pos + 22);
+            }
+
+            if (id == "data")
+            {
+                dataStart = pos + 8;
+                dataLength = size;
+            }
+
+            pos += 8 + size + (size % 2);
+        }
+
+        if (format != 1)
+        {
+            lastError = "Unsupported WAV encoding. Use PCM.";
+            return false;
+        }
+
+        if (bits != 16)
+        {
+            lastError = "Unsupported WAV bit depth. Use 16-bit PCM.";
+            return false;
+        }
+
+        if (channels < 1 || channels > 2)
+        {
+            lastError = "Only mono/stereo WAV is supported.";
+            return false;
+        }
+
+        if (sampleRate <= 0 || dataStart < 0)
+        {
+            lastError = "Invalid WAV audio data.";
+            return false;
+        }
+
+        var frameBytes = channels * 2;
+        var frames = Std.int(dataLength / frameBytes);
+
+        for (i in 0...frames)
+        {
+            var total = 0.0;
+
+            for (ch in 0...channels)
+            {
+                var p = dataStart + i * frameBytes + ch * 2;
+                var value = b.getUInt16(p);
+
+                if (value >= 32768)
+                    value -= 65536;
+
+                total += value / 32768.0;
+            }
+
+            samples.push(total / channels);
+        }
+
+        if (samples.length <= FFT_SIZE)
+        {
+            lastError = "WAV audio is too short.";
+            return false;
+        }
+
+        return true;
     }
 
     public function getSpectrum(
@@ -151,13 +206,13 @@ class SpectrumAnalyzer
 
             if (i < j)
             {
-                var tr = real[i];
+                var temp = real[i];
                 real[i] = real[j];
-                real[j] = tr;
+                real[j] = temp;
 
-                var ti = imag[i];
+                temp = imag[i];
                 imag[i] = imag[j];
-                imag[j] = ti;
+                imag[j] = temp;
             }
         }
 
@@ -202,11 +257,13 @@ class SpectrumAnalyzer
         for (bar in 0...count)
         {
             var f1 = minFreq * Math.pow(
-                maxFreq / minFreq, bar / count
+                maxFreq / minFreq,
+                bar / count
             );
 
             var f2 = minFreq * Math.pow(
-                maxFreq / minFreq, (bar + 1) / count
+                maxFreq / minFreq,
+                (bar + 1) / count
             );
 
             var bin1 = Std.int(f1 * FFT_SIZE / sampleRate);
@@ -228,29 +285,32 @@ class SpectrumAnalyzer
                 peak = Math.max(peak, magnitude);
             }
 
-            var normalized = peak * 2 / FFT_SIZE;
-
             result[bar] = Math.min(
                 1,
-                Math.sqrt(normalized * 14)
+                Math.sqrt(peak * 28 / FFT_SIZE)
             );
         }
 
         return result;
     }
 
-    // 周波数の変化から音の立ち上がりを検出
-    function getOnsets(
-        duration:Float,
-        stepMs:Float
-    ):Array<Float>
+    public function detectBPM():Float
     {
-        var result:Array<Float> = [];
+        if (samples.length == 0)
+            return 120;
+
+        var duration = Math.min(
+            30.0,
+            samples.length / sampleRate
+        );
+
+        var stepMs = 20.0;
+        var count = Std.int(duration * 1000 / stepMs);
+
+        var onset:Array<Float> = [];
         var previous:Array<Float> = [];
 
-        var frameCount = Std.int(duration * 1000 / stepMs);
-
-        for (frame in 0...frameCount)
+        for (frame in 0...count)
         {
             var spectrum = getSpectrum(frame * stepMs, 32);
             var strength = 0.0;
@@ -262,73 +322,19 @@ class SpectrumAnalyzer
                     var diff = spectrum[i] - previous[i];
 
                     if (diff > 0)
-                    {
-                        var weight = (i >= 3 && i <= 20)
-                            ? 1.5 : 1.0;
-
-                        strength += diff * weight;
-                    }
+                        strength += diff;
                 }
             }
 
-            result.push(strength);
+            onset.push(strength);
             previous = spectrum;
         }
 
-        return result;
-    }
-
-    // BPM自動推定
-    public function detectBPM():Float
-    {
-        if (samples.length == 0)
+        if (onset.length < 100)
             return 120;
 
-        var duration = Math.min(
-            60.0,
-            samples.length / sampleRate
-        );
-
-        var stepMs = 20.0;
-        var onset = getOnsets(duration, stepMs);
-
-        if (onset.length < 150)
-            return 120;
-
-        var smoothed:Array<Float> = [];
-
-        for (i in 0...onset.length)
-        {
-            var sum = 0.0;
-            var count = 0;
-
-            for (j in -2...3)
-            {
-                var index = i + j;
-
-                if (index >= 0 && index < onset.length)
-                {
-                    sum += onset[index];
-                    count++;
-                }
-            }
-
-            smoothed.push(sum / count);
-        }
-
-        var mean = 0.0;
-
-        for (v in smoothed)
-            mean += v;
-
-        mean /= smoothed.length;
-
-        var centered:Array<Float> = [];
-
-        for (v in smoothed)
-            centered.push(v - mean);
-
-        var scores:Array<Float> = [];
+        var bestBPM = 120.0;
+        var bestScore = -1.0;
 
         for (candidate in 60...241)
         {
@@ -337,61 +343,13 @@ class SpectrumAnalyzer
             ));
 
             var score = 0.0;
-            var count = 0;
-            var segmentLength = 500;
-            var start = 0;
 
-            while (start < centered.length)
+            for (i in lag...onset.length)
             {
-                var end = Std.int(Math.min(
-                    centered.length,
-                    start + segmentLength
-                ));
-
-                var localScore = 0.0;
-                var localCount = 0;
-
-                for (i in (start + lag)...end)
-                {
-                    localScore +=
-                        centered[i] * centered[i - lag];
-
-                    localCount++;
-                }
-
-                if (localCount > 0)
-                {
-                    score += localScore / localCount;
-                    count++;
-                }
-
-                start += segmentLength;
+                score += onset[i] * onset[i - lag];
             }
 
-            if (count > 0)
-                score /= count;
-
-            scores.push(score);
-        }
-
-        var bestBPM = 120.0;
-        var bestScore = -1.0;
-
-        for (candidate in 60...241)
-        {
-            var score = scores[candidate - 60];
-
-            var half = Std.int(candidate / 2);
-            var doubleBPM = candidate * 2;
-
-            if (half >= 60 && half <= 240)
-                score += scores[half - 60] * 0.25;
-
-            if (doubleBPM >= 60 && doubleBPM <= 240)
-                score += scores[doubleBPM - 60] * 0.25;
-
-            if (candidate < 75 || candidate > 200)
-                score *= 0.95;
+            score /= onset.length - lag;
 
             if (score > bestScore)
             {
@@ -403,21 +361,43 @@ class SpectrumAnalyzer
         return bestBPM;
     }
 
-    // 最初のビート位置を推定
     public function detectBeatOffset(bpm:Float):Float
     {
         if (samples.length == 0 || bpm <= 0)
             return 0;
 
         var beatLength = 60000.0 / bpm;
-        var stepMs = 10.0;
+        var stepMs = 20.0;
 
         var duration = Math.min(
             20.0,
             samples.length / sampleRate
         );
 
-        var onset = getOnsets(duration, stepMs);
+        var onset:Array<Float> = [];
+        var previous:Array<Float> = [];
+
+        var count = Std.int(duration * 1000 / stepMs);
+
+        for (frame in 0...count)
+        {
+            var spectrum = getSpectrum(frame * stepMs, 32);
+            var strength = 0.0;
+
+            if (previous.length == 32)
+            {
+                for (i in 0...32)
+                {
+                    var diff = spectrum[i] - previous[i];
+
+                    if (diff > 0)
+                        strength += diff;
+                }
+            }
+
+            onset.push(strength);
+            previous = spectrum;
+        }
 
         var bestOffset = 0.0;
         var bestScore = -1.0;
@@ -427,8 +407,6 @@ class SpectrumAnalyzer
         for (candidate in 0...candidates)
         {
             var score = 0.0;
-            var count = 0;
-
             var timeMs = candidate * stepMs;
 
             while (timeMs < duration * 1000)
@@ -436,16 +414,10 @@ class SpectrumAnalyzer
                 var index = Std.int(timeMs / stepMs);
 
                 if (index >= 0 && index < onset.length)
-                {
                     score += onset[index];
-                    count++;
-                }
 
                 timeMs += beatLength;
             }
-
-            if (count > 0)
-                score /= count;
 
             if (score > bestScore)
             {
