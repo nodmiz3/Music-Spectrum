@@ -14,9 +14,13 @@ class AudioConverter
     {
         try
         {
-            var process = new Process("ffmpeg", ["-version"]);
-            var code = process.exitCode();
-            process.close();
+            var p = new Process(
+                "ffmpeg",
+                ["-version"]
+            );
+
+            var code = p.exitCode();
+            p.close();
 
             return code == 0;
         }
@@ -38,7 +42,6 @@ class AudioConverter
 
         var ext = Path.extension(path).toLowerCase();
 
-        // WAVは変換しない
         if (ext == "wav")
             return path;
 
@@ -79,7 +82,7 @@ class AudioConverter
 
         try
         {
-            var code = Sys.command("ffmpeg", [
+            var p = new Process("ffmpeg", [
                 "-y",
                 "-v", "error",
                 "-i", path,
@@ -90,9 +93,17 @@ class AudioConverter
                 output
             ]);
 
+            var errorOutput = p.stderr.readAll().toString();
+            var code = p.exitCode();
+            p.close();
+
             if (code != 0 || !FileSystem.exists(output))
             {
                 lastError = "FFmpeg conversion failed.";
+
+                if (errorOutput != "")
+                    lastError += " " + errorOutput;
+
                 return null;
             }
 
@@ -133,15 +144,21 @@ class AudioConverter
     public static var lastError:String = "";
 
     public static function hasFFmpeg():Bool
+    {
         return false;
+    }
 
     public static function convert(path:String):String
+    {
         return null;
+    }
 
     public static function cleanup(
         analysisPath:String,
         originalPath:String
-    ):Void {}
+    ):Void
+    {
+    }
 }
 
 #end
