@@ -1,230 +1,24 @@
 package;
-
 #if cpp
-
 import llua.Lua;
 import llua.LuaL;
 import llua.State;
-
-import flixel.FlxG;
 import sys.FileSystem;
-
-private class LuaScript
-{
-    public var state:State;
-    public var path:String;
-
-    public function new(state:State, path:String)
-    {
-        this.state = state;
-        this.path = path;
-    }
+import flixel.FlxG;
+private class LuaEntry {public var state:State;public function new(s:State){state=s;}}
+class LuaManager {
+ var scripts:Array<LuaEntry>=[];
+ public function new(){if(FileSystem.exists("scripts"))for(f in FileSystem.readDirectory("scripts"))if(StringTools.endsWith(f,".lua")){
+  var s=LuaL.newstate();LuaL.openlibs(s);set(s,"camX",0);set(s,"camY",0);set(s,"camAngle",0);set(s,"camZoom",1);
+  if(LuaL.dofile(s,"scripts/"+f)==0)scripts.push(new LuaEntry(s));else{ErrorLogger.write("Lua load error: "+f);Lua.close(s);}
+ }}
+ function set(s:State,k:String,v:Float):Void{Lua.pushnumber(s,v);Lua.setglobal(s,k);}
+ function get(s:State,k:String,d:Float):Float{Lua.getglobal(s,k);var v=Lua.isnumber(s,-1)?Lua.tonumber(s,-1):d;Lua.pop(s,1);return v;}
+ function call(s:State,k:String,?arg:Null<Float>):Void {Lua.getglobal(s,k);if(Lua.isfunction(s,-1)!=0){var n=0;if(arg!=null){Lua.pushnumber(s,arg);n=1;}if(Lua.pcall(s,n,0,0)!=0){ErrorLogger.write("Lua callback "+k+": "+Lua.tostring(s,-1));Lua.pop(s,1);}}else Lua.pop(s,1);}
+ public function beatHit(beat:Int):Void {for(e in scripts){set(e.state,"curBeat",beat);call(e.state,"onBeatHit");}}
+ public function update(elapsed:Float):Void {for(e in scripts){var s=e.state;set(s,"songElapsed",elapsed);call(s,"onUpdate",elapsed);FlxG.camera.scroll.x=get(s,"camX",FlxG.camera.scroll.x);FlxG.camera.scroll.y=get(s,"camY",FlxG.camera.scroll.y);FlxG.camera.angle=get(s,"camAngle",FlxG.camera.angle);FlxG.camera.zoom=get(s,"camZoom",FlxG.camera.zoom);set(s,"camZoom",FlxG.camera.zoom);}}
+ public function destroy():Void{for(e in scripts)Lua.close(e.state);scripts=[];}
 }
-
-class LuaManager
-{
-    var scripts:Array<LuaScript> = [];
-
-    public function new()
-    {
-        loadScripts();
-    }
-
-    function loadScripts():Void
-    {
-        var folder = "scripts";
-
-        if (!FileSystem.exists(folder))
-        {
-            FileSystem.createDirectory(folder);
-            return;
-        }
-
-        for (file in FileSystem.readDirectory(folder))
-        {
-            if (!StringTools.endsWith(
-                file.toLowerCase(), ".lua"
-            ))
-                continue;
-
-            var path = folder + "/" + file;
-
-            if (FileSystem.isDirectory(path))
-                continue;
-
-            var lua:State = LuaL.newstate();
-
-            LuaL.openlibs(lua);
-
-            setNumber(lua, "camX", 0);
-            setNumber(lua, "camY", 0);
-            setNumber(lua, "camAngle", 0);
-            setNumber(lua, "camZoom", 1);
-
-            setNumber(lua, "curBeat", 0);
-            setNumber(lua, "songElapsed", 0);
-
-            var result = LuaL.dofile(lua, path);
-
-            if (result != 0)
-            {
-                trace(
-                    "Lua load error [" + path + "]: " +
-                    Lua.tostring(lua, -1)
-                );
-
-                Lua.pop(lua, 1);
-                Lua.close(lua);
-                continue;
-            }
-
-            scripts.push(new LuaScript(lua, path));
-
-            trace("Loaded Lua: " + path);
-        }
-    }
-
-    function setNumber(
-        lua:State,
-        name:String,
-        value:Float
-    ):Void
-    {
-        Lua.pushnumber(lua, value);
-        Lua.setglobal(lua, name);
-    }
-
-    function getNumber(
-        lua:State,
-        name:String,
-        fallback:Float
-    ):Float
-    {
-        Lua.getglobal(lua, name);
-
-        var value = fallback;
-
-        if (Lua.isnumber(lua, -1))
-            value = Lua.tonumber(lua, -1);
-
-        Lua.pop(lua, 1);
-
-        return value;
-    }
-
-    public function update(elapsed:Float):Void
-    {
-        for (script in scripts)
-        {
-            var lua:State = script.state;
-
-            setNumber(lua, "songElapsed", elapsed);
-
-            Lua.getglobal(lua, "onUpdate");
-
-            if (Lua.isfunction(lua, -1) != 0)
-            {
-                Lua.pushnumber(lua, elapsed);
-
-                var result = Lua.pcall(lua, 1, 0, 0);
-
-                if (result != 0)
-                {
-                    trace(
-                        "Lua update error [" +
-                        script.path + "]: " +
-                        Lua.tostring(lua, -1)
-                    );
-
-                    Lua.pop(lua, 1);
-                }
-            }
-            else
-            {
-                Lua.pop(lua, 1);
-            }
-
-            applyCamera(lua);
-        }
-    }
-
-    public function beatHit(beat:Int):Void
-    {
-        for (script in scripts)
-        {
-            var lua:State = script.state;
-
-            setNumber(lua, "curBeat", beat);
-
-            Lua.getglobal(lua, "onBeatHit");
-
-            if (Lua.isfunction(lua, -1) != 0)
-            {
-                var result = Lua.pcall(lua, 0, 0, 0);
-
-                if (result != 0)
-                {
-                    trace(
-                        "Lua onBeatHit error [" +
-                        script.path + "]: " +
-                        Lua.tostring(lua, -1)
-                    );
-
-                    Lua.pop(lua, 1);
-                }
-            }
-            else
-            {
-                Lua.pop(lua, 1);
-            }
-
-            applyCamera(lua);
-        }
-    }
-
-    function applyCamera(lua:State):Void
-    {
-        FlxG.camera.scroll.x =
-            getNumber(lua, "camX", FlxG.camera.scroll.x);
-
-        FlxG.camera.scroll.y =
-            getNumber(lua, "camY", FlxG.camera.scroll.y);
-
-        FlxG.camera.angle =
-            getNumber(lua, "camAngle", FlxG.camera.angle);
-
-        FlxG.camera.zoom =
-            getNumber(lua, "camZoom", FlxG.camera.zoom);
-    }
-
-    public function destroy():Void
-    {
-        for (script in scripts)
-            Lua.close(script.state);
-
-        scripts = [];
-    }
-}
-
 #else
-
-class LuaManager
-{
-    public function new()
-    {
-    }
-
-    public function update(elapsed:Float):Void
-    {
-    }
-
-    public function beatHit(beat:Int):Void
-    {
-    }
-
-    public function destroy():Void
-    {
-    }
-}
-
+class LuaManager {public function new(){} public function beatHit(b:Int):Void{} public function update(e:Float):Void{} public function destroy():Void{}}
 #end
